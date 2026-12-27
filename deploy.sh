@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -6,15 +5,18 @@ set -euo pipefail
 REPO_URL="https://github.com/0niStack/OpenTofu-EC2-Ubuntu-Lab"
 REPO_DIR="OpenTofu-EC2-Ubuntu-Lab"
 SSH_DIR="$HOME/.ssh"
-SSH_PUBLIC_KEY="$SSH_DIR/id_ed25519.pub"
+SSH_PUBLIC_KEY=""
 
 echo "======================================"
 echo " OpenTofu EC2 Ubuntu Lab Deployment"
 echo "======================================"
 
 # 1. Clone repository
-if [[ -d "$REPO_DIR" ]]; then
+if [[ -d "$REPO_DIR/.git" ]]; then
     echo "[INFO] Repository already exists. Skipping clone."
+elif [[ -e "$REPO_DIR" ]]; then
+    echo "[ERROR] $REPO_DIR exists but is not a Git repository."
+    exit 1
 else
     echo "[INFO] Cloning repository..."
     git clone "$REPO_URL"
@@ -27,52 +29,66 @@ cd "$REPO_DIR"
 mkdir -p "$SSH_DIR"
 chmod 700 "$SSH_DIR"
 
-# 4. Get SSH public key
+# 4. Detect existing SSH public key
 echo
+echo "[INFO] Detecting SSH public key..."
 
-if [[ -f "$SSH_PUBLIC_KEY" ]]; then
-    echo "[INFO] Existing SSH public key found: $SSH_PUBLIC_KEY"
-    SSH_KEY=$(cat "$SSH_PUBLIC_KEY")
-else
-    echo "[INFO] No existing Ed25519 public key found."
-    echo
-    echo "Paste your SSH public key:"
-    read -r -p "> " SSH_KEY
+for key in "$SSH_DIR/id_ed25519.pub" "$SSH_DIR/id_rsa.pub"; do
+    if [[ -f "$key" ]] && ssh-keygen -l -f "$key" >/dev/null 2>&1; then
+        SSH_PUBLIC_KEY="$key"
+        break
+    fi
+done
+
+# 5. Generate a key if none exists
+if [[ -z "$SSH_PUBLIC_KEY" ]]; then
+    echo "[INFO] No valid Ed25519 or RSA public key found."
+
+    if [[ -f "$SSH_DIR/id_ed25519" ]]; then
+        echo "[ERROR] Private Ed25519 key exists but its public key is missing or invalid."
+        echo "[INFO] Restore the public key before continuing."
+        exit 1
+    fi
+
+    echo "[INFO] Generating a new Ed25519 SSH key..."
+
+    ssh-keygen -t ed25519 -C "aws-client" -f "$SSH_DIR/id_ed25519"
+
+    SSH_PUBLIC_KEY="$SSH_DIR/id_ed25519.pub"
 fi
 
-# 5. Validate SSH public key
-if ! ssh-keygen -l -f <(printf '%s\n' "$SSH_KEY") >/dev/null 2>&1; then
+# 6. Validate SSH public key
+if ! ssh-keygen -l -f "$SSH_PUBLIC_KEY" >/dev/null 2>&1; then
     echo "[ERROR] Invalid SSH public key."
     exit 1
 fi
 
-# Save public key only if manually provided
-if [[ ! -f "$SSH_PUBLIC_KEY" ]]; then
-    printf '%s\n' "$SSH_KEY" > "$SSH_PUBLIC_KEY"
-    chmod 644 "$SSH_PUBLIC_KEY"
-fi
-
 echo "[INFO] SSH public key validated."
-echo "[INFO] Using SSH public key: $SSH_PUBLIC_KEY"
+echo "[INFO] Using: $SSH_PUBLIC_KEY"
 
-# 6. Prepare Terraform variables
+# 7. Prepare Terraform variables
 if [[ ! -f terraform.tfvars ]]; then
+    if [[ ! -f terraform.tfvars.example ]]; then
+        echo "[ERROR] terraform.tfvars.example not found."
+        exit 1
+    fi
+
     cp terraform.tfvars.example terraform.tfvars
     echo "[INFO] Created terraform.tfvars"
 fi
 
-# 7. Install prerequisites
+# 8. Install prerequisites
 echo
 echo "[INFO] Running main.sh..."
 chmod +x main.sh
 ./main.sh
 
-# 8. Initialize OpenTofu
+# 9. Initialize OpenTofu
 echo
 echo "[INFO] Initializing OpenTofu..."
 tofu init
 
-# 9. Deploy EC2 instances
+# 10. Deploy EC2 instances
 echo
 echo "[INFO] Deploying EC2 instances..."
 tofu apply --auto-approve
