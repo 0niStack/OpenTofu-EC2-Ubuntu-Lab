@@ -29,19 +29,31 @@ chmod 700 "$SSH_DIR"
 
 # 4. Get SSH public key
 echo
-echo "Paste your SSH public key:"
-read -r -p "> " SSH_KEY
 
-if [[ ! "$SSH_KEY" =~ ^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp[0-9]+) ]]; then
-    echo "[ERROR] Invalid SSH public key format."
+if [[ -f "$SSH_PUBLIC_KEY" ]]; then
+    echo "[INFO] Existing SSH public key found: $SSH_PUBLIC_KEY"
+    SSH_KEY=$(cat "$SSH_PUBLIC_KEY")
+else
+    echo "[INFO] No existing Ed25519 public key found."
+    echo
+    echo "Paste your SSH public key:"
+    read -r -p "> " SSH_KEY
+fi
+
+# 5. Validate SSH public key
+if ! ssh-keygen -l -f <(printf '%s\n' "$SSH_KEY") >/dev/null 2>&1; then
+    echo "[ERROR] Invalid SSH public key."
     exit 1
 fi
 
-# 5. Write public key
-echo "$SSH_KEY" > "$SSH_PUBLIC_KEY"
-chmod 644 "$SSH_PUBLIC_KEY"
+# Save public key only if manually provided
+if [[ ! -f "$SSH_PUBLIC_KEY" ]]; then
+    printf '%s\n' "$SSH_KEY" > "$SSH_PUBLIC_KEY"
+    chmod 644 "$SSH_PUBLIC_KEY"
+fi
 
-echo "[INFO] SSH public key saved to $SSH_PUBLIC_KEY"
+echo "[INFO] SSH public key validated."
+echo "[INFO] Using SSH public key: $SSH_PUBLIC_KEY"
 
 # 6. Prepare Terraform variables
 if [[ ! -f terraform.tfvars ]]; then
